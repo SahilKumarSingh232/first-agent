@@ -7,6 +7,44 @@ from .models import display_money
 from .services import filtered_rows, sequence_ids
 
 
+# Common category expressions used in everyday spending questions.
+CATEGORY_EXPRESSIONS = (
+    ({"travel", "traveling", "travelling", "transportation", "transport", "commuting",
+      "commute", "getting around", "transit"},
+     {"transport", "transportation", "travel", "transit", "commuting"}),
+    ({"dining", "eating out", "meals", "food and drinks"},
+     {"food", "dining", "restaurants"}),
+    ({"medical", "healthcare", "health care", "medical care"},
+     {"health", "healthcare", "medical"}),
+    ({"bills", "household bills", "utility bills"},
+     {"utilities", "utility", "bills"}),
+    ({"entertainment", "fun activities", "recreation"},
+     {"entertainment", "recreation"}),
+)
+
+
+def category_question(text, state, today):
+    """Resolve clear category questions after intent interpretation."""
+    if isinstance(text, str):
+        text = re.sub(r"\b(spend|spent|spending)\s+(traveling|travelling|commuting)\b",
+                      r"\1 on \2", text, flags=re.I)
+    query = local_query(text, state, today)
+    if not query or query.get("search_terms"):
+        return None
+    subject = query.get("search") or next((c["name"].casefold() for c in state["categories"]
+                                            if c["id"] == query.get("category_id")), "")
+    subject = re.sub(r"\s+category$", "", subject).strip()
+    for expressions, names in CATEGORY_EXPRESSIONS:
+        if subject not in expressions:
+            continue
+        ids = [c["id"] for c in state["categories"] if c["name"].casefold().strip() in names]
+        if ids:
+            query.pop("search", None)
+            query.pop("category_id", None)
+            return {**query, "scope": "categories", "category_ids": ids, "label": subject}
+    return None
+
+
 def _period(text, today):
     """Remove supported date phrases and return inclusive bounds."""
     day = date.fromisoformat(today)
@@ -148,6 +186,12 @@ def answer_query(state, query, today):
         currency = row["currency"]
         totals[currency] = totals.get(currency, 0) + row["amount_minor"]
     lines = [f"{len(rows)} matching expense{'s' if len(rows) != 1 else ''}."]
+    if query.get("label"):
+        period = query.get("start") or query.get("end")
+        if query.get("start") == query.get("end") and period:
+            lines.insert(0, f'{query["label"].title()} · {period}')
+        else:
+            lines.insert(0, query["label"].title())
     lines.extend(f"Total recorded · {display_money(amount, currency)}" for currency, amount in sorted(totals.items()))
     if metric in ("largest", "smallest"):
         for currency in sorted(totals):

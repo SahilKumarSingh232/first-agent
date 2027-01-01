@@ -6,7 +6,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from tracker import gemini, ui, home
-from tracker.queries import answer_query
+from tracker.queries import answer_query, category_question
 from tracker.browser_store import device_store
 from tracker.models import CURRENCIES, State, fresh_state, uid
 from tracker.services import mutate, roll_day, budget_status, find, needs_confirmation
@@ -175,7 +175,8 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
                 intent=gemini.interpret(key,ss.get("model") or server_model,
                                         s,ss["day"],**request)
                 transcript=request.get("text") or intent.transcript or ""
-                operation,data=gemini.prepare(intent,s)
+                category_query=category_question(transcript,s,ss["day"])
+                operation,data=("query",category_query) if category_query is not None else gemini.prepare(intent,s)
         else:
             ss["assistant_error"]="Add a Gemini API key in Settings → AI to interpret your request."
             st.rerun()
