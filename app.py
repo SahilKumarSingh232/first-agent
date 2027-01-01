@@ -13,6 +13,20 @@ from tracker.settings_ui import assistant, settings, answer_query
 
 load_dotenv()
 st.set_page_config(page_title="Spend Studio", page_icon="◈", layout="wide", initial_sidebar_state="collapsed")
+
+
+def cloud_setting(name, default=""):
+    """Support both local environment variables and Community Cloud secrets."""
+    if os.getenv(name, "").strip():
+        return os.environ[name].strip()
+    try:
+        return str(st.secrets.get(name, default)).strip()
+    except (FileNotFoundError, KeyError):
+        return default
+
+
+server_key=cloud_setting("GEMINI_API_KEY")
+server_model=cloud_setting("GEMINI_MODEL",gemini.DEFAULT_MODEL)
 st.markdown("""
 <style>
 .block-container{max-width:1120px;padding-top:3rem;padding-bottom:3rem}
@@ -144,11 +158,14 @@ def submit(text=None,audio=None,mime=None):
 
 if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
     request=ss.pop("deferred")
-    key=ss.get("user_key") or os.getenv("GEMINI_API_KEY","").strip()
+    key=ss.get("user_key") or server_key
+    if not key:
+        ss["assistant_error"]="Add a Gemini API key in Settings → AI before sending a command."
+        st.rerun()
     try:
         if not key: raise ValueError("Configure a Gemini key in Settings.")
         with st.spinner("Understanding your command…"):
-            intent=gemini.interpret(key,ss.get("model") or os.getenv("GEMINI_MODEL",gemini.DEFAULT_MODEL),
+            intent=gemini.interpret(key,ss.get("model") or server_model,
                                     s,ss["day"],**request)
             operation,data=gemini.prepare(intent,s)
         response="Review the proposed change before confirming."
@@ -175,13 +192,13 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
         ss["voice_reply_token"]=uid()
         queue(updated)
         st.rerun()
-    except Exception:
-        ss["assistant_error"]="Could not interpret the request. Check the Gemini key, model and quota, or add the expense manually."
+    except Exception as exc:
+        ss["assistant_error"]=gemini.friendly_error(exc)
         st.rerun()
 
 if ss.get("assistant_error"): st.error(ss.pop("assistant_error"))
 if page=="Dashboard":
-    home.home_voice(s,ss.get("user_key") or os.getenv("GEMINI_API_KEY","").strip(),
+    home.home_voice(s,ss.get("user_key") or server_key,
                     submit,reviewing=bool(ss.get("proposal")))
 if ss.get("proposal"):
     proposal=ss["proposal"]
@@ -222,13 +239,13 @@ if page=="Dashboard":
     with st.expander("Spending insights"):
         ui.dashboard(s,ss["day"],propose)
 elif page=="AI Assistant":
-    assistant(s,ss["day"],ss.get("user_key") or os.getenv("GEMINI_API_KEY","").strip(),
-              ss.get("model") or os.getenv("GEMINI_MODEL",gemini.DEFAULT_MODEL),submit)
+    assistant(s,ss["day"],ss.get("user_key") or server_key,
+              ss.get("model") or server_model,submit)
 elif page=="Expense Table": ui.table(s,ss["day"],propose)
 elif page=="Budgets": ui.budgets(s,ss["day"],propose)
 elif page=="Reports": ui.reports(s,ss["day"],propose)
 elif page=="Settings":
-    settings(s,ss["day"],ss.get("timezone","Unknown"),propose,ss.get("user_key") or os.getenv("GEMINI_API_KEY","").strip(),
-             ss.get("model") or os.getenv("GEMINI_MODEL",gemini.DEFAULT_MODEL))
+    settings(s,ss["day"],ss.get("timezone","Unknown"),propose,ss.get("user_key") or server_key,
+             ss.get("model") or server_model)
     if ss.get("conversation_clear_requested"):
         queue(ss.pop("conversation_clear_requested"));st.rerun()

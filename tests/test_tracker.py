@@ -174,7 +174,7 @@ def test_gemini_audio_uses_structured_response_without_real_api(monkeypatch, sta
                               audio=b"test audio", mime="audio/wav")
     assert result.tool == "clarify"
     assert calls["model"] == "test-model"
-    assert calls["config"].response_schema is gemini.Intent
+    assert calls["config"].response_json_schema == gemini.response_schema()
     assert calls["closed"]
 
 
@@ -200,3 +200,34 @@ def test_legacy_conversion_preserves_money(tmp_path):
     assert result["expenses"][0]["amount_minor"] == 25050
     assert result["budgets"][0]["amount_minor"] == 500000
     assert not result["history"]
+
+
+def test_gemini_errors_are_actionable():
+    from google.genai import errors
+    from tracker.gemini import friendly_error
+    invalid = errors.ClientError(400, {"error":{"message":"API key not valid", "status":"INVALID_ARGUMENT"}})
+    quota = errors.ClientError(429, {"error":{"message":"Rate limit", "status":"RESOURCE_EXHAUSTED"}})
+    assert "API key" in friendly_error(invalid)
+    assert "limit" in friendly_error(quota)
+
+
+def test_gemini_json_schema_serializes_with_sdk():
+    import httpx
+    from google import genai
+    from google.genai import types
+    from tracker.gemini import Intent, response_schema
+    import json
+    def reply(request):
+        body=json.loads(request.content)
+        assert "responseJsonSchema" in body["generationConfig"]
+        return httpx.Response(200,json={"candidates":[{"content":{"role":"model","parts":[
+            {"text":'{"tool":"clarify","question":"OK"}'}]},"finishReason":"STOP"}]})
+    client=genai.Client(api_key="dummy",http_options=types.HttpOptions(
+        httpx_client=httpx.Client(transport=httpx.MockTransport(reply))))
+    try:
+        response=client.models.generate_content(model="test-model",contents="test",
+            config=types.GenerateContentConfig(response_mime_type="application/json",
+                                               response_json_schema=response_schema()))
+        assert Intent.model_validate_json(response.text).tool == "clarify"
+    finally:
+        client.close()

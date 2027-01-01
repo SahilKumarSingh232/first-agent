@@ -32,8 +32,13 @@ def settings(s, day, timezone, propose, key, model):
             value = st.text_input("Gemini API key",type="password",key=f"api_key_{generation}")
             save = st.form_submit_button("Use key for this session")
         if save:
-            if value.strip(): st.session_state["user_key"] = value.strip(); st.success("Session key updated.")
+            if value.strip():
+                st.session_state["user_key"] = value.strip()
+                st.session_state["key_generation"] = generation+1
+                st.session_state["connection_status"] = "Key set. Test connection to verify."
+                st.rerun()
             else: st.warning("Enter a key first.")
+        st.caption("Active key · "+("Session key" if st.session_state.get("user_key") else "Server default" if key else "Not configured"))
         selected = st.selectbox("Model", [gemini.DEFAULT_MODEL,"gemini-3.8-flash","Custom"],
                                 index=0 if model==gemini.DEFAULT_MODEL else 1 if model=="gemini-3.8-flash" else 2)
         if selected=="Custom": selected = st.text_input("Model ID",value=model)
@@ -43,8 +48,8 @@ def settings(s, day, timezone, propose, key, model):
             try:
                 with st.spinner("Testing Gemini connection…"): gemini.test_connection(key,selected)
                 st.session_state["connection_status"]="Connected"
-            except Exception:
-                st.session_state["connection_status"]="Connection failed. Check the key, model and quota."
+            except Exception as exc:
+                st.session_state["connection_status"]=gemini.friendly_error(exc)
             st.rerun()
         if st.button("Remove session key"):
             st.session_state.pop("user_key",None)

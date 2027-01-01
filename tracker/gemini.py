@@ -1,9 +1,10 @@
 """Gemini interprets commands. Application code validates and executes operations."""
 import json
-from typing import Literal
+from typing import Literal, get_args
 
 from google import genai
 from google.genai import types
+from google.genai import errors
 from pydantic import BaseModel, Field
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -82,6 +83,52 @@ class Intent(Strict):
     question: str = ""
 
 
+def response_schema():
+    """A compact JSON schema for Gemini; Pydantic validates the returned data."""
+    string = {"type": "string"}
+    strings = {"type": "array", "items": string}
+    fields = {"type": "array", "items": {"type": "object", "properties": {
+        "id": string, "value": string}, "required": ["id", "value"]}}
+    draft = {"type": "object", "properties": {
+        **{k: string for k in ("description", "amount", "currency", "category_id", "date", "payment_method", "notes")},
+        "fields": fields}}
+    arguments = {"type": "object", "properties": {
+        **{k: string for k in ("id", "target", "name", "amount", "currency", "category_id", "default",
+                                "phrase", "start", "end", "search", "sort", "group", "field", "constant")},
+        "expenses": {"type": "array", "items": draft}, "changes": draft,
+        "ids": strings, "options": strings, "column_ids": strings,
+        "threshold": {"type": "integer"}, "parts": {"type": "integer"},
+        "visible": {"type": "boolean"}, "relative": {"type": "boolean"},
+        "type": {"type": "string", "enum": list(get_args(Arguments.model_fields["type"].annotation)[0].__args__)},
+        "operation": {"type": "string", "enum": ["add", "subtract", "multiply", "divide"]},
+        "metric": {"type": "string", "enum": ["total", "largest", "category", "average", "compare"]}}}
+    return {"type": "object", "properties": {
+        "tool": {"type": "string", "enum": list(get_args(ToolName))},
+        "transcript": string, "question": string, "arguments": arguments}, "required": ["tool"]}
+
+
+def friendly_error(exc):
+    """Return actionable messages without including API keys or raw request data."""
+    if isinstance(exc, errors.APIError):
+        code = getattr(exc, "code", None)
+        detail = str(getattr(exc, "message", "")).upper()
+        if "API_KEY_INVALID" in detail or "API KEY NOT VALID" in detail or code == 401:
+            return "Gemini rejected the API key. Check the key in Settings → AI."
+        if code == 403:
+            return "Gemini denied access. Check the key's project and model access."
+        if code == 404:
+            return "The selected Gemini model is unavailable. Choose another model in Settings → AI."
+        if code == 429:
+            return "Gemini's request limit was reached. Wait and retry or check your quota."
+        if code == 400:
+            return "Gemini could not accept this request. Check the selected model or try text instead of audio."
+        if code and code >= 500:
+            return "Gemini is temporarily unavailable. Please retry."
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return "Could not reach Gemini. Check the network and retry."
+    return "The assistant could not process this response. Try a shorter command or test the connection in Settings → AI."
+
+
 def interpret(key, model, state, day, text=None, audio=None, mime=None):
     categories = [{"id": c["id"], "name": c["name"]} for c in state["categories"]]
     # A bounded list supports recent follow-ups. Historical matches are selected
@@ -124,7 +171,7 @@ def interpret(key, model, state, day, text=None, audio=None, mime=None):
     try:
         response = client.models.generate_content(
             model=model, contents=parts,
-            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Intent))
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_json_schema=response_schema()))
         return Intent.model_validate_json(response.text)
     finally:
         client.close()
@@ -133,7 +180,11 @@ def interpret(key, model, state, day, text=None, audio=None, mime=None):
 def test_connection(key, model):
     client = genai.Client(api_key=key)
     try:
-        client.models.generate_content(model=model, contents="Reply OK.", config=types.GenerateContentConfig(max_output_tokens=32))
+        response = client.models.generate_content(
+            model=model, contents="Return the clarify tool with question OK.",
+            config=types.GenerateContentConfig(response_mime_type="application/json",
+                                               response_json_schema=response_schema()))
+        Intent.model_validate_json(response.text or "")
     finally:
         client.close()
 
@@ -142,6 +193,17 @@ def prepare(intent, state):
     """Translate typed intent to an application operation or a local UI action."""
     a = intent.arguments.model_dump(exclude_none=True)
     tool = intent.tool
+    def custom_values(fields):
+        columns = {c["id"]: c for c in state["columns"]}
+        result = {}
+        for field in fields:
+            value = field["value"]
+            if columns.get(field["id"], {}).get("type") == "boolean" and isinstance(value, str):
+                if value.lower() not in ("true", "false"):
+                    raise ValueError("Use true or false for checkbox fields.")
+                value = value.lower() == "true"
+            result[field["id"]] = value
+        return result
     if tool == "clarify":
         return "message", intent.question or "Please provide more detail."
     if tool == "add_expense":
@@ -151,14 +213,14 @@ def prepare(intent, state):
         for row in rows:
             row.setdefault("currency", state["preferences"]["currency"])
             fields = row.pop("fields", [])
-            if fields: row["custom_fields"] = {f["id"]:f["value"] for f in fields}
+            if fields: row["custom_fields"] = custom_values(fields)
         return tool, rows
     if tool in ("update_expense", "bulk_update_expenses"):
         changes = intent.arguments.changes
         if not a["ids"] or not changes: raise ValueError("Choose the expenses and changes first.")
         values = changes.model_dump(exclude_none=True)
         fields = values.pop("fields", [])
-        if fields: values["custom_fields"] = {f["id"]:f["value"] for f in fields}
+        if fields: values["custom_fields"] = custom_values(fields)
         return "update_expense", {"ids": a["ids"], "changes": values}
     if tool == "delete_expense": return tool, {"ids": a["ids"] or ([a["id"]] if a.get("id") else [])}
     if tool in ("get_expenses", "search_expenses", "get_summary"):
