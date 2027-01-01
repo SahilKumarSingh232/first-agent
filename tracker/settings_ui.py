@@ -85,7 +85,7 @@ def settings(s, day, timezone, propose, key, model):
                 st.caption("Merge keeps existing records when IDs match. Replace changes all application data.")
                 if st.button("Import backup"): propose("import",{"state":incoming,"mode":mode})
             except ValueError: st.error("This file is not a valid supported backup.")
-        if st.button("Delete selected expenses of local data"): propose("clear_data",{})
+        if st.button("Delete local data"): propose("clear_data",{})
         if s["history"]:
             st.caption("Recent changes · "+", ".join(h["kind"] for h in s["history"]))
             if st.button("Undo change"): propose("undo",{})
@@ -97,9 +97,8 @@ def settings(s, day, timezone, propose, key, model):
                            format_func=lambda v:"INR 250.00" if v=="code_first" else "250.00 INR")
         cats=categories(s)
         cat=st.selectbox("Default category",list(cats),index=list(cats).index(p["category_id"]) if p["category_id"] in cats else 0,format_func=cats.get)
-        payment=st.text_input("Default payment method",value=p["payment_method"])
         fmt=st.selectbox("Date display preference",["YYYY-MM-DD","DD/MM/YYYY","MM/DD/YYYY"],index=["YYYY-MM-DD","DD/MM/YYYY","MM/DD/YYYY"].index(p["date_format"]))
-        if st.button("Save preferences"): propose("preferences",{"currency":cur,"currency_format":style,"category_id":cat,"payment_method":payment,"date_format":fmt})
+        if st.button("Save preferences"): propose("preferences",{"currency":cur,"currency_format":style,"category_id":cat,"date_format":fmt})
         if st.button("Reset table layout"): propose("reset_layout",{})
     with organization:
         cats=categories(s)
@@ -109,7 +108,7 @@ def settings(s, day, timezone, propose, key, model):
         rename=st.text_input("New category label",value=cats[cat])
         if st.button("Rename category"): propose("rename_category",{"id":cat,"name":rename})
         target=category_select(s,"Merge into",key="merge_cat")
-        if st.button("Merge expenses categories"): propose("merge_categories",{"id":cat,"target":target})
+        if st.button("Merge categories"): propose("merge_categories",{"id":cat,"target":target})
         if st.button("Remove unused category"): propose("delete_category",{"id":cat})
         phrase=st.text_input("Description contains")
         rulecat=category_select(s,"Assign category",key="rulecat")
@@ -166,5 +165,7 @@ def answer_query(s, query, day):
             if month in (current.isoformat()[:7],previous.isoformat()[:7]):
                 lines.append(month+" · "+display_money(amount,currency))
     if not query.get("summary"):
-        lines.extend(f'{r["date"]} · {r["description"]} · {display_money(r["amount_minor"],r["currency"])}' for r in rows[:20])
+        from .services import sequence_ids
+        numbers=sequence_ids(s)
+        lines.extend(f'#{numbers[r["id"]]} · {r["date"]} · {r["description"]} · {display_money(r["amount_minor"],r["currency"])}' for r in rows[:20])
     return "\n\n".join(lines)

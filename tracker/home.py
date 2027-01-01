@@ -7,6 +7,7 @@ import streamlit as st
 
 from .models import CORE, CURRENCIES
 from . import ui
+from .services import sequence_ids
 from .voice import record_turn, decode_turn
 
 
@@ -42,7 +43,8 @@ def home_voice(state, key, submit, reviewing=False):
 
 def home_expenses(state, day, propose):
     st.subheader("Expense table")
-    rows = sorted(state["expenses"], key=lambda r: (r["date"], r["created_at"]), reverse=True)
+    numbers = sequence_ids(state)
+    rows = sorted(state["expenses"], key=lambda r: numbers[r["id"]])
     if rows:
         editable_table(state, rows, propose)
     else:
@@ -53,7 +55,7 @@ def home_expenses(state, day, propose):
         with st.expander("Delete an expense"):
             lookup = {r["id"]: r for r in rows}
             selected = st.selectbox("Expense to delete", list(lookup),
-                format_func=lambda k: lookup[k]["date"] + " · " + lookup[k]["description"])
+                format_func=lambda k: f'#{numbers[k]} · {lookup[k]["description"]}')
             if st.button("Delete selected expense"):
                 propose("delete_expense", {"ids": [selected]})
 
@@ -62,13 +64,17 @@ def editable_table(state, rows, propose):
     """Edit visible fields in place. Stable IDs remain hidden and read-only."""
     cats = ui.categories(state)
     cat_ids = {name: key for key, name in cats.items()}
-    columns = [c for c in state["columns"] if c["visible"] and c["id"] != "id"]
-    config = {"id": None}
-    readonly = []
+    numbers = sequence_ids(state)
+    columns = [c for c in state["columns"] if c["visible"] and c["id"] != "payment_method"]
+    columns.sort(key=lambda c: c["id"] != "id")
+    config = {"__record_id": None}
+    readonly = ["__record_id", "id"]
     records = []
     for col in columns:
         key, label = col["id"], col["label"]
-        if col["calculation"]:
+        if key == "id":
+            config[key] = st.column_config.NumberColumn("ID", format="%d")
+        elif col["calculation"]:
             config[key] = st.column_config.TextColumn(label)
             readonly.append(key)
         elif key == "category_id":
@@ -86,10 +92,11 @@ def editable_table(state, rows, propose):
         else:
             config[key] = st.column_config.TextColumn(label, required=key in ("description", "amount_minor"))
     for row in rows:
-        record = {"id": row["id"]}
+        record = {"__record_id": row["id"]}
         for col in columns:
             key = col["id"]
-            if key == "amount_minor": value = str(Decimal(row[key])/100)
+            if key == "id": value = numbers[row["id"]]
+            elif key == "amount_minor": value = str(Decimal(row[key])/100)
             elif key == "category_id": value = cats[row[key]]
             elif key == "date": value = date.fromisoformat(row[key])
             elif key in CORE: value = row[key]
@@ -104,14 +111,14 @@ def editable_table(state, rows, propose):
         records.append(record)
     frame = pd.DataFrame(records)
     epoch = st.session_state.get("editor_epoch", 0)
-    edited = st.data_editor(frame, column_config=config, disabled=["id"]+readonly, hide_index=True, num_rows="fixed",
+    edited = st.data_editor(frame, column_config=config, disabled=readonly, hide_index=True, num_rows="fixed",
                             width="stretch", key=f"dashboard_table_{epoch}")
     changes = []
     for before, after in zip(records, edited.to_dict("records")):
         core_changes, custom = {}, {}
         for col in columns:
             key = col["id"]
-            if col["calculation"]: continue
+            if key == "id" or col["calculation"]: continue
             value = after.get(key)
             if value is not None and pd.isna(value): value = None
             if value == before.get(key): continue
@@ -121,6 +128,6 @@ def editable_table(state, rows, propose):
             elif key in CORE: core_changes[key] = value
             else: custom[key] = value
         if custom: core_changes["custom_fields"] = custom
-        if core_changes: changes.append({"id": before["id"], "changes": core_changes})
+        if core_changes: changes.append({"id": before["__record_id"], "changes": core_changes})
     if st.button("Save table changes", disabled=not changes, type="primary"):
         propose("edit_expense_rows", {"rows": changes})

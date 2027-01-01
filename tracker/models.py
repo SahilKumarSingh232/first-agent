@@ -124,7 +124,7 @@ def default_columns():
     labels = ("ID", "Date", "Description", "Amount", "Currency", "Category",
               "Payment Method", "Notes")
     types = {"date": "date", "amount_minor": "money"}
-    return [Column(id=k, label=v, visible=k != "id", type=types.get(k, "text")) for k, v in zip(CORE, labels)]
+    return [Column(id=k, label=v, visible=k != "payment_method", type=types.get(k, "text")) for k, v in zip(CORE, labels)]
 
 
 class State(Model):
@@ -156,6 +156,13 @@ class State(Model):
             raise ValueError("Rule references an unknown category.")
         if not set(CORE) <= {c.id for c in self.columns}:
             raise ValueError("Core columns must be preserved.")
+        # Keep legacy payment values for backups while removing the column from the UI.
+        for column in self.columns:
+            if column.id == "id":
+                column.visible = True
+                column.label = "ID"
+            elif column.id == "payment_method":
+                column.visible = False
         if self.preferences.currency not in CURRENCIES or any(b.currency not in CURRENCIES for b in self.budgets):
             raise ValueError("Unsupported currency.")
         if self.preferences.category_id not in categories:

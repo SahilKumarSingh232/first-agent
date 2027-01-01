@@ -1,5 +1,6 @@
 """Gemini interprets commands. Application code validates and executes operations."""
 import json
+import re
 from typing import Literal, get_args
 
 from google import genai
@@ -90,7 +91,7 @@ def response_schema():
     fields = {"type": "array", "items": {"type": "object", "properties": {
         "id": string, "value": string}, "required": ["id", "value"]}}
     draft = {"type": "object", "properties": {
-        **{k: string for k in ("description", "amount", "currency", "category_id", "date", "payment_method", "notes")},
+        **{k: string for k in ("description", "amount", "currency", "category_id", "date", "notes")},
         "fields": fields}}
     arguments = {"type": "object", "properties": {
         **{k: string for k in ("id", "target", "name", "amount", "currency", "category_id", "default",
@@ -130,15 +131,20 @@ def friendly_error(exc):
 
 
 def interpret(key, model, state, day, text=None, audio=None, mime=None):
+    from .services import sequence_ids
+    numbers = sequence_ids(state)
     categories = [{"id": c["id"], "name": c["name"]} for c in state["categories"]]
     # A bounded list supports recent follow-ups. Historical matches are selected
     # locally from a user-specified search before sending candidate identifiers.
     candidates = sorted(state["expenses"], key=lambda r: (r["date"], r["created_at"]), reverse=True)
     if text and any(word in text.casefold() for word in
-                    ("change", "update", "delete", "split", "merge", "that", "last", "latest", "duplicate")):
+                    ("change", "update", "delete", "split", "merge", "that", "last", "latest", "duplicate", "id ", "#")):
         words = [w.casefold() for w in text.split() if len(w) >= 4]
         matches = [r for r in candidates if any(w in r["description"].casefold() for w in words)]
         candidates = list({r["id"]: r for r in matches[:20]+candidates[:10]}.values())
+        requested = {int(n) for n in re.findall(r"(?:\bid\s*|#)(\d+)\b", text, flags=re.I)}
+        candidates += [r for r in state["expenses"] if numbers[r["id"]] in requested
+                       and r["id"] not in {c["id"] for c in candidates}]
     elif text:
         candidates = []
     else:
@@ -146,10 +152,11 @@ def interpret(key, model, state, day, text=None, audio=None, mime=None):
     context = {
         "local_date": day, "default_currency": state["preferences"]["currency"],
         "categories": categories,
-        "columns": [{k: c[k] for k in ("id", "label", "type")} for c in state["columns"]],
+        "columns": [{k: c[k] for k in ("id", "label", "type")} for c in state["columns"] if c["id"] != "payment_method"],
         "views": [{"id": v["id"], "name": v["name"]} for v in state["views"]],
         "budgets": [{k: b[k] for k in ("id", "category_id", "currency", "amount_minor")} for b in state["budgets"]],
-        "recent_candidates": [{k: r[k] for k in ("id", "description", "date", "currency", "category_id", "amount_minor")} for r in candidates],
+        "recent_candidates": [{**{k: r[k] for k in ("id", "description", "date", "currency", "category_id", "amount_minor")},
+                               "display_id": numbers[r["id"]]} for r in candidates],
         "conversation": state["messages"][-8:]
     }
     instruction = (
@@ -159,6 +166,7 @@ def interpret(key, model, state, day, text=None, audio=None, mime=None):
         "Use inclusive ISO start/end for queries. "
         "For add_expense provide expenses with amount as decimal string, date, currency and category_id. "
         "Multiple additions belong in expenses. For updates use ids and changes. "
+        "The user sees display_id. Match it to the record and return its internal id. "
         "Use only supplied IDs. For audio include a faithful transcript. "
         "For broad historical updates without known IDs ask for clarification. "
         "For queries use get_summary or get_expenses with filters. "
@@ -193,6 +201,11 @@ def prepare(intent, state):
     """Translate typed intent to an application operation or a local UI action."""
     a = intent.arguments.model_dump(exclude_none=True)
     tool = intent.tool
+    if tool in ("update_expense", "bulk_update_expenses", "delete_expense", "split_expense", "merge_expenses"):
+        from .services import sequence_ids
+        by_number = {str(n): key for key, n in sequence_ids(state).items()}
+        a["ids"] = [by_number.get(str(key), key) for key in a["ids"]]
+        if a.get("id"): a["id"] = by_number.get(str(a["id"]), a["id"])
     def custom_values(fields):
         columns = {c["id"]: c for c in state["columns"]}
         result = {}

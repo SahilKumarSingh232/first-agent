@@ -83,6 +83,11 @@ Import that file through Settings → Storage. The converter reads the database 
 
 ## Data and architecture
 
+The displayed expense ID runs from 1 to the number of expenses and is renumbered
+after deletion. Internal identifiers remain stable for saved references and undo.
+Payment Method is removed from the interface and CSV exports. Historical values
+remain in JSON backups for compatibility.
+
 - app.py coordinates Streamlit, device events and confirmation.
 - tracker/models.py defines Pydantic state and integer minor-unit money. All supported currencies use two decimal places. Amount 250 INR is stored as 25000 paise.
 - tracker/services.py contains deterministic operations, filtering, budget calculations and undo.

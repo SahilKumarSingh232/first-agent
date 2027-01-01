@@ -19,6 +19,12 @@ def needs_confirmation(before, after):
     return bool({r["id"] for r in before["expenses"]} - {r["id"] for r in after["expenses"]})
 
 
+def sequence_ids(state):
+    """Display numbers are contiguous; internal IDs remain stable across edits."""
+    ordered = sorted(state["expenses"], key=lambda r: (r["created_at"], r["id"]))
+    return {row["id"]: index for index, row in enumerate(ordered, start=1)}
+
+
 def roll_day(state, local_day):
     date.fromisoformat(local_day)
     if state["conversation_day"] != local_day:
@@ -225,6 +231,8 @@ def mutate(state, kind, data):
         s["columns"].append(col)
     elif kind == "column_settings":
         col = find(s["columns"], data["id"])
+        if col["id"] in ("id", "payment_method"):
+            raise ValueError("The ID column is fixed and Payment Method is removed.")
         changes = data["changes"]
         allowed = ({"label", "visible", "type", "default", "options"} if col["id"] == "payment_method"
                    else {"label", "visible"} if col["id"] in CORE
@@ -297,7 +305,11 @@ def filtered_rows(state, filters=None, sort="date", descending=True):
         key, value = f["custom"]
         rows = [r for r in rows if str(r["custom_fields"].get(key, "")) == value]
     if sort in CORE:
-        rows = sorted(rows, key=lambda r: (r.get(sort) or "", r["id"]), reverse=descending)
+        if sort == "id":
+            numbers = sequence_ids(state)
+            rows = sorted(rows, key=lambda r: numbers[r["id"]], reverse=descending)
+        else:
+            rows = sorted(rows, key=lambda r: (r.get(sort) or "", r["id"]), reverse=descending)
     return rows
 
 

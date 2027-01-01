@@ -8,7 +8,7 @@ import plotly.express as px
 import streamlit as st
 
 from .models import CORE, CURRENCIES, display_money, money
-from .services import filtered_rows, budget_status, calculate, find
+from .services import filtered_rows, budget_status, calculate, find, sequence_ids
 
 PAGES = ("Dashboard", "AI Assistant", "Expense Table", "Budgets", "Reports", "Settings")
 
@@ -29,13 +29,17 @@ def category_select(s, label="Category", optional=False, key=None):
 
 def rows_frame(s, rows, columns=None):
     cats = categories(s)
-    cols = columns or [c for c in s["columns"] if c["visible"]]
+    numbers = sequence_ids(s)
+    cols = columns if columns is not None else [c for c in s["columns"] if c["visible"]]
+    id_column = next(c for c in s["columns"] if c["id"] == "id")
+    cols = [id_column] + [c for c in cols if c["id"] not in ("id", "payment_method")]
     result = []
     for row in rows:
         entry = {}
         for col in cols:
             key = col["id"]
-            if key == "amount_minor": value = str(Decimal(row[key])/100)
+            if key == "id": value = numbers[row["id"]]
+            elif key == "amount_minor": value = str(Decimal(row[key])/100)
             elif key == "category_id": value = cats.get(row[key], row[key])
             elif key == "date":
                 fmt = s["preferences"]["date_format"]
@@ -104,13 +108,6 @@ def expense_form(s, day, propose, row=None):
         cat = st.selectbox("Category", list(cats), index=list(cats).index(selected) if selected in cats else 0,
                            format_func=cats.get)
         when = st.date_input("Date", value=date.fromisoformat(row.get("date",day)))
-        payment_column = next(c for c in s["columns"] if c["id"] == "payment_method")
-        payment_value = row.get("payment_method", payment_column["default"] or prefs["payment_method"])
-        if payment_column["type"] == "dropdown":
-            choices = [""] + payment_column["options"]
-            payment = st.selectbox("Payment method", choices, index=choices.index(payment_value) if payment_value in choices else 0)
-        else:
-            payment = st.text_input("Payment method", value=payment_value)
         notes = st.text_area("Notes", value=row.get("notes",""))
         custom = {}
         for c in s["columns"]:
@@ -126,7 +123,7 @@ def expense_form(s, day, propose, row=None):
         submit = st.form_submit_button("Save changes" if row else "Save expense", type="primary")
     if submit:
         data = dict(description=desc, amount=amount, currency=currency, category_id=cat, date=when.isoformat(),
-                    payment_method=payment, notes=notes, custom_fields=custom)
+                    notes=notes, custom_fields=custom)
         if row: propose("update_expense", {"ids":[row["id"]], "changes":data})
         else: propose("add_expense", data)
 
@@ -152,18 +149,18 @@ def table(s, day, propose):
         end = st.date_input("To", value=date.fromisoformat(f["end"]) if f.get("end") else None, key=prefix+"end")
         minimum = st.text_input("Minimum amount", value="")
         maximum = st.text_input("Maximum amount", value="")
-        payment = st.text_input("Payment method filter", value=f.get("payment_method") or "")
         custom_cols = {c["id"]:c["label"] for c in s["columns"] if c["id"] not in CORE}
         custom_id = st.selectbox("Custom field filter", [None]+list(custom_cols), format_func=lambda k:custom_cols.get(k,"None"))
         custom_value = st.text_input("Custom field value")
-        sort = st.selectbox("Sort by", list(CORE), index=list(CORE).index(view.get("sort")) if view.get("sort") in CORE else 1,
+        sort_fields = [k for k in CORE if k != "payment_method"]
+        sort = st.selectbox("Sort by", sort_fields, index=sort_fields.index(view.get("sort")) if view.get("sort") in sort_fields else 1,
                             format_func=lambda k:next(c["label"] for c in s["columns"] if c["id"]==k))
         desc = st.checkbox("Descending", value=view.get("descending",True))
-        group = st.selectbox("Group by", ["","category_id","currency","payment_method"],
-                             index=["","category_id","currency","payment_method"].index(view.get("group",""))
-                             if view.get("group","") in ["","category_id","currency","payment_method"] else 0)
+        group = st.selectbox("Group by", ["","category_id","currency"],
+                             index=["","category_id","currency"].index(view.get("group",""))
+                             if view.get("group","") in ["","category_id","currency"] else 0)
     filters = dict(search=search, category_id=cat, currency=None if cur=="All" else cur,
-                   start=start.isoformat() if start else None, end=end.isoformat() if end else None, payment_method=payment)
+                   start=start.isoformat() if start else None, end=end.isoformat() if end else None)
     try:
         if minimum: filters["min_minor"] = money(minimum)
         if maximum: filters["max_minor"] = money(maximum)
@@ -198,6 +195,7 @@ def table(s, day, propose):
         else: st.caption("Add an expense first.")
     with st.expander("Columns and layout"):
         for c in s["columns"]:
+            if c["id"] in ("id", "payment_method"): continue
             with st.form("col_"+c["id"]):
                 label = st.text_input("Display label", value=c["label"])
                 visible = st.checkbox("Visible", value=c["visible"])

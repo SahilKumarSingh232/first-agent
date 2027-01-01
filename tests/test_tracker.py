@@ -245,3 +245,17 @@ def test_table_edits_save_without_deletion_confirmation(state):
     deleted = mutate(edited, "delete_expense", {"ids":[key]})
     assert needs_confirmation(edited, deleted)
     assert mutate(edited, "undo", {})["expenses"] == state["expenses"]
+
+
+def test_display_ids_renumber_after_deletion(state):
+    from tracker.services import sequence_ids
+    state = mutate(state, "add_expense", expense())
+    state = mutate(state, "add_expense", expense())
+    numbers = sequence_ids(state)
+    middle = next(key for key, number in numbers.items() if number == 2)
+    last = next(key for key, number in numbers.items() if number == 3)
+    deleted = mutate(state, "delete_expense", {"ids":[middle]})
+    assert sorted(sequence_ids(deleted).values()) == [1, 2]
+    assert sequence_ids(deleted)[last] == 2
+    assert next(c for c in deleted["columns"] if c["id"]=="id")["visible"]
+    assert not next(c for c in deleted["columns"] if c["id"]=="payment_method")["visible"]
