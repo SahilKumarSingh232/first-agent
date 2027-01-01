@@ -47,7 +47,7 @@ DEFAULT_CURRENCY=INR
 
 A user-provided key takes precedence for that Streamlit session. Removing it restores the server default if configured. Keys are excluded from browser state and backups. Free-tier access, quotas and pricing depend on the model and account. The default model supports audio input and structured outputs according to the [Gemini model documentation](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite). See also [audio input](https://ai.google.dev/gemini-api/docs/audio) and [structured outputs](https://ai.google.dev/gemini-api/docs/structured-output).
 
-In AI Assistant, type a command or record audio and press **Send recording to Gemini**. Review the proposed values and confirm before saving. Examples include “Add 250 rupees for lunch today”, “Show food expenses last month”, and “Set my monthly food budget to 5000”. Ambiguous or incomplete commands may need clarification. API requests send the command or audio, bounded conversation context, and relevant record metadata to Gemini. Review the applicable [Gemini API terms](https://ai.google.dev/gemini-api/terms) before sending personal data.
+On the dashboard, tap the microphone, speak, and pause for one second to submit automatically. Tap again for a follow-up. The expense table appears below the conversation. You can also type a command or enable **Read responses aloud** for browser speech playback. Review proposed changes and confirm before saving. Examples include “Add 250 rupees for lunch today”, “Show food expenses last month”, and “Set my monthly food budget to 5000”. Ambiguous or incomplete commands may need clarification. API requests send the command or audio, bounded conversation context, and relevant record metadata to Gemini. Review the applicable [Gemini API terms](https://ai.google.dev/gemini-api/terms) before sending personal data.
 
 ## Android access
 
@@ -112,6 +112,8 @@ python tests/browser_smoke.py --edge
 ~~~
 
 The test uses installed Microsoft Edge on Windows. Alternatively install Playwright Chromium with `python -m playwright install chromium` and omit `--edge`. The test checks mobile viewport navigation, IndexedDB save and reload, simulated save failure and retry, backup controls, and separate browser contexts.
+
+Run `python tests/voice_smoke.py --edge` to check microphone start, one-second silence detection, and WAV submission using synthetic audio.
 
 ### Android manual checklist
 

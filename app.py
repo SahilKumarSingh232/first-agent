@@ -5,7 +5,7 @@ import os
 import streamlit as st
 from dotenv import load_dotenv
 
-from tracker import gemini, ui
+from tracker import gemini, ui, home
 from tracker.browser_store import device_store
 from tracker.models import CURRENCIES, State, fresh_state, uid
 from tracker.services import mutate, roll_day, budget_status, find
@@ -172,6 +172,7 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
         updated["messages"]=(updated["messages"]+[
             {"role":"user","text":request["text"] or intent.transcript or "Voice command"},
             {"role":"assistant","text":response}])[-60:]
+        ss["voice_reply_token"]=uid()
         queue(updated)
         st.rerun()
     except Exception:
@@ -179,6 +180,9 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
         st.rerun()
 
 if ss.get("assistant_error"): st.error(ss.pop("assistant_error"))
+if page=="Dashboard":
+    home.home_voice(s,ss.get("user_key") or os.getenv("GEMINI_API_KEY","").strip(),
+                    submit,reviewing=bool(ss.get("proposal")))
 if ss.get("proposal"):
     proposal=ss["proposal"]
     candidate=proposal["candidate"]
@@ -213,7 +217,10 @@ if ss.get("proposal"):
         st.rerun()
     st.stop()
 
-if page=="Dashboard": ui.dashboard(s,ss["day"],propose)
+if page=="Dashboard":
+    home.home_expenses(s,ss["day"],propose)
+    with st.expander("Spending insights"):
+        ui.dashboard(s,ss["day"],propose)
 elif page=="AI Assistant":
     assistant(s,ss["day"],ss.get("user_key") or os.getenv("GEMINI_API_KEY","").strip(),
               ss.get("model") or os.getenv("GEMINI_MODEL",gemini.DEFAULT_MODEL),submit)

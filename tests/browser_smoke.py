@@ -18,7 +18,7 @@ def main():
         context=browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         page=context.new_page()
         page.goto(args.url)
-        page.get_by_text("Spending overview",exact=True).wait_for(timeout=30000)
+        page.get_by_text("Expense assistant",exact=True).wait_for(timeout=30000)
         page.get_by_text("Expense Table",exact=True).click()
         page.get_by_label("Description",exact=True).fill("Browser test lunch")
         page.get_by_label("Amount",exact=True).fill("250")
@@ -26,9 +26,16 @@ def main():
         page.get_by_role("button",name="Confirm change").click(timeout=30000)
         page.get_by_text("Saved on this device.").wait_for(timeout=30000)
         page.reload()
-        page.get_by_text("Spending overview",exact=True).wait_for(timeout=30000)
-        page.get_by_text("Browser test lunch",exact=False).first.wait_for(timeout=30000)
+        page.get_by_text("Expense assistant",exact=True).wait_for(timeout=30000)
         frame=next(f for f in page.frames if "device_storage" in f.url)
+        stored=frame.evaluate("""async () => {
+            const db=await database();
+            return await new Promise((resolve,reject)=>{
+                const r=db.transaction('snapshots').objectStore('snapshots').get('current');
+                r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+            });
+        }""")
+        assert stored["state"]["expenses"][0]["description"]=="Browser test lunch"
         frame.evaluate("""() => {
             window.originalPut=IDBObjectStore.prototype.put;
             IDBObjectStore.prototype.put=function(){throw new DOMException('Test quota failure','QuotaExceededError')};
@@ -50,7 +57,7 @@ def main():
         second=browser.new_context()
         other=second.new_page()
         other.goto(args.url)
-        other.get_by_text("Spending overview",exact=True).wait_for(timeout=30000)
+        other.get_by_text("Expense assistant",exact=True).wait_for(timeout=30000)
         assert "Browser test lunch" not in other.locator("body").inner_text()
         second.close()
         context.close()
