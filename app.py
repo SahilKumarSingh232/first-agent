@@ -6,7 +6,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from tracker import gemini, ui, home
-from tracker.queries import local_query, answer_query
+from tracker.queries import answer_query
 from tracker.browser_store import device_store
 from tracker.models import CURRENCIES, State, fresh_state, uid
 from tracker.services import mutate, roll_day, budget_status, find, needs_confirmation
@@ -169,20 +169,16 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
     request=ss.pop("deferred")
     key=ss.get("user_key") or server_key
     try:
-        direct=local_query(request.get("text"),s,ss["day"])
-        if not key and direct is None:
-            ss["assistant_error"]="Add a Gemini API key in Settings → AI for this command."
-            st.rerun()
         transcript=request.get("text") or ""
-        if direct is not None:
-            operation,data="query",direct
-        else:
+        if key:
             with st.spinner("Understanding your command…"):
                 intent=gemini.interpret(key,ss.get("model") or server_model,
                                         s,ss["day"],**request)
                 transcript=request.get("text") or intent.transcript or ""
-                direct=local_query(transcript,s,ss["day"])
-                operation,data=("query",direct) if direct is not None else gemini.prepare(intent,s)
+                operation,data=gemini.prepare(intent,s)
+        else:
+            ss["assistant_error"]="Add a Gemini API key in Settings → AI to interpret your request."
+            st.rerun()
         response="Change applied."
         candidate=None
         if operation=="message": response=data

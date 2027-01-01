@@ -38,6 +38,8 @@ def home_voice(state, key, submit, reviewing=False):
         st.markdown(
             "**Ask about the table**\n\n"
             "- How much have I spent on coffee?\n"
+            "- How much did I spend on fizzy drinks? (can match Coke or Pepsi)\n"
+            "- How much did I spend on getting around? (can match Transport)\n"
             "- Show Food expenses this month.\n"
             "- What is my largest expense?\n"
             "- Show expense ID 2.\n\n"

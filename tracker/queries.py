@@ -100,6 +100,23 @@ def local_query(text, state, today):
     return result
 
 
+def matching_rows(state, query, sort="date"):
+    rows = filtered_rows(state, query, sort)
+    if query.get("scope") == "descriptions":
+        names = set(query.get("description_matches", []))
+        rows = [r for r in rows if r["description"].casefold().strip() in names]
+    elif query.get("scope") == "categories":
+        ids = set(query.get("category_ids", []))
+        rows = [r for r in rows if r["category_id"] in ids]
+    if query.get("search_terms"):
+        terms = [term.casefold() for term in query["search_terms"]]
+        rows = [r for r in rows if any(term in (r["description"]+" "+r["notes"]).casefold() for term in terms)]
+    if "display_id" in query:
+        numbers = sequence_ids(state)
+        rows = [r for r in rows if numbers[r["id"]] == query["display_id"]]
+    return rows
+
+
 def answer_query(state, query, today):
     """Calculate amounts in minor units and keep currencies separate."""
     metric = query.get("metric")
@@ -110,7 +127,7 @@ def answer_query(state, query, today):
         periods = [(previous_end.replace(day=1), previous_end), (current, date.fromisoformat(today))]
         results = []
         for first, last in periods:
-            matches = filtered_rows(state, {**base, "start": first.isoformat(), "end": last.isoformat()})
+            matches = matching_rows(state, {**base, "start": first.isoformat(), "end": last.isoformat()})
             totals = {}
             for row in matches:
                 totals[row["currency"]] = totals.get(row["currency"], 0) + row["amount_minor"]
@@ -120,15 +137,10 @@ def answer_query(state, query, today):
             f"{currency} · {periods[0][0]:%Y-%m}: {display_money(results[0].get(currency, 0), currency)}; "
             f"{periods[1][0]:%Y-%m} to date: {display_money(results[1].get(currency, 0), currency)}"
             for currency in currencies)
-    rows = filtered_rows(state, query, query.get("sort", "date"))
-    if query.get("search_terms"):
-        terms = [term.casefold() for term in query["search_terms"]]
-        rows = [r for r in rows if any(term in (r["description"]+" "+r["notes"]).casefold() for term in terms)]
+    rows = matching_rows(state, query, query.get("sort", "date"))
     numbers = sequence_ids(state)
-    if "display_id" in query:
-        rows = [r for r in rows if numbers[r["id"]] == query["display_id"]]
     if not rows:
-        subject = query.get("search") or ", ".join(query.get("search_terms", [])) or (f'ID {query["display_id"]}' if "display_id" in query else "these filters")
+        subject = query.get("label") or query.get("search") or ", ".join(query.get("search_terms", [])) or (f'ID {query["display_id"]}' if "display_id" in query else "these filters")
         currency = query.get("currency") or state["preferences"]["currency"]
         return f"No matching expenses for {subject} in the table. Total recorded · {display_money(0, currency)}."
     totals = {}

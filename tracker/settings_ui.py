@@ -12,12 +12,12 @@ from .ui import categories, category_select
 def assistant(s, day, key, model, submit):
     from .home import voice_turn
     st.title("AI Assistant")
-    st.caption("Type a command or record audio. Commands and recordings are sent to Gemini when you submit.")
-    if not key: st.info("Basic spending questions work locally. Add a Gemini API key in Settings for voice and complex commands.")
+    st.caption("Commands, recordings and recorded item names are sent to Gemini to interpret your intent.")
+    if not key: st.info("Add a Gemini API key in Settings to use the assistant.")
     for m in s["messages"][-30:]:
         with st.chat_message(m["role"]): st.write(m["text"])
     voice_turn(bool(key),submit,state=s)
-    command = st.chat_input("Ask about spending or add an expense")
+    command = st.chat_input("Ask about spending or add an expense", disabled=not key)
     if command: submit(text=command)
 
 
