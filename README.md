@@ -6,7 +6,7 @@ A mobile-friendly Streamlit expense tracker with Gemini-assisted text and voice 
 
 - Dashboard with currency-specific totals, category breakdown, spending trends, recent expenses and budget status
 - Manual expense entry, editing, duplication, splitting, merging, bulk category changes and deletion
-- Gemini text and audio interpretation with structured responses, clarification and review before changes
+- Gemini text and audio interpretation with structured responses, clarification and confirmation for expense deletion
 - Daily device-local conversation memory, separate from expense history
 - Custom columns, dropdowns, arithmetic columns, ordering, visibility, saved views and filters
 - Categories, categorization rules, recurring monthly budgets, reports and recent undo
@@ -47,7 +47,7 @@ DEFAULT_CURRENCY=INR
 
 A user-provided key takes precedence for that Streamlit session. Removing it restores the server default if configured. Keys are excluded from browser state and backups. Free-tier access, quotas and pricing depend on the model and account. The default model supports audio input and structured outputs according to the [Gemini model documentation](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite). See also [audio input](https://ai.google.dev/gemini-api/docs/audio) and [structured outputs](https://ai.google.dev/gemini-api/docs/structured-output).
 
-On the dashboard, tap the microphone, speak, and pause for one second to submit automatically. Tap again for a follow-up. The expense table appears below the conversation. You can also type a command or enable **Read responses aloud** for browser speech playback. Review proposed changes and confirm before saving. Examples include “Add 250 rupees for lunch today”, “Show food expenses last month”, and “Set my monthly food budget to 5000”. Ambiguous or incomplete commands may need clarification. API requests send the command or audio, bounded conversation context, and relevant record metadata to Gemini. Review the applicable [Gemini API terms](https://ai.google.dev/gemini-api/terms) before sending personal data.
+On the dashboard, tap the microphone, speak, and pause for one second to submit automatically. Tap again for a follow-up. The expense table appears below the conversation. Use **AI Assistant** to type commands or enable **Read responses aloud**. Additions and edits save directly. Expense deletions require confirmation. Edit cells on the dashboard and select **Save table changes**. Examples include “Add 250 rupees for lunch today”, “Show food expenses last month”, and “Set my monthly food budget to 5000”. Ambiguous or incomplete commands may need clarification. API requests send the command or audio, bounded conversation context, and relevant record metadata to Gemini. Review the applicable [Gemini API terms](https://ai.google.dev/gemini-api/terms) before sending personal data.
 
 ## Android access
 
@@ -118,10 +118,10 @@ Run `python tests/voice_smoke.py --edge` to check microphone start, one-second s
 ### Android manual checklist
 
 1. Open the HTTPS deployment in Chrome and verify navigation and readable forms.
-2. Add an expense, confirm it, reload, and check the dashboard.
-3. Grant microphone permission, record a command, review and confirm. Deny permission once and verify text fallback.
+2. Add an expense, save it, reload, and check the dashboard.
+3. Grant microphone permission, record a command and check the result. Confirm a deletion when prompted. Deny permission once and verify text fallback.
 4. Set a budget and customize a column, then reopen the app.
-5. Export and restore a JSON backup. Check merge and replacement previews.
+5. Export and restore a JSON backup. Check the restored records and confirm if replacement removes expenses.
 6. Reopen on the next local day and verify only the conversation resets.
 7. Check browser storage availability and file-save fallback.
 
@@ -145,7 +145,7 @@ The update command builds a local code graph without an LLM. Query the graph whe
 - **Storage unavailable:** check site storage settings and available space. Export a backup before clearing browser data.
 - **Different records on another device:** export and import a backup. Devices do not automatically sync.
 - **File picker missing:** use JSON download and import. Direct file writing depends on browser support and permission.
-- **Stale tab:** reload the stored version when prompted, then review the change again.
+- **Stale tab:** reload the stored version when prompted, then retry the change.
 
 ## Verification
 

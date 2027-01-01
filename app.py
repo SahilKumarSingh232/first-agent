@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from tracker import gemini, ui, home
 from tracker.browser_store import device_store
 from tracker.models import CURRENCIES, State, fresh_state, uid
-from tracker.services import mutate, roll_day, budget_status, find
+from tracker.services import mutate, roll_day, budget_status, find, needs_confirmation
 from tracker.settings_ui import assistant, settings, answer_query
 
 load_dotenv()
@@ -52,6 +52,7 @@ event = device_store(ss.get("command"), ss.get("state"), page=="Settings",
 
 
 def queue(state):
+    ss["editor_epoch"]=ss.get("editor_epoch",0)+1
     if ss.get("temporary"):
         ss["state"]=state
         return
@@ -61,7 +62,14 @@ def queue(state):
 def propose(kind, data):
     try:
         candidate=mutate(ss["state"],kind,data)
-        ss["proposal"]={"kind":kind,"candidate":candidate}
+        if needs_confirmation(ss["state"],candidate):
+            ss["proposal"]={"kind":kind,"candidate":candidate}
+        else:
+            if kind=="clear_data":
+                candidate["history"]=[]
+                candidate["messages"]=[]
+            queue(candidate)
+            if ss.get("temporary"): ss["notice"]="Changes applied to this temporary session."
         st.rerun()
     except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
         st.error("Could not prepare change. Check the selected values and try again.")
@@ -168,7 +176,8 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
             intent=gemini.interpret(key,ss.get("model") or server_model,
                                     s,ss["day"],**request)
             operation,data=gemini.prepare(intent,s)
-        response="Review the proposed change before confirming."
+        response="Change applied."
+        candidate=None
         if operation=="message": response=data
         elif operation=="query": response=answer_query(s,data,ss["day"])
         elif operation=="budget_status":
@@ -184,13 +193,25 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
             response="Open Expense Table to see the selected view."
         else:
             candidate=mutate(s,operation,data)
-            ss["proposal"]={"kind":operation,"candidate":candidate}
+            if needs_confirmation(s,candidate):
+                ss["proposal"]={"kind":operation,"candidate":candidate}
+                response="Please confirm the expense deletion."
+            elif operation=="add_expense":
+                count=len(data) if isinstance(data,list) else 1
+                response=f"Added {count} expense{'s' if count != 1 else ''}."
+            elif operation=="update_expense":
+                response="Expense changes saved."
         updated=deepcopy(s)
         updated["messages"]=(updated["messages"]+[
             {"role":"user","text":request["text"] or intent.transcript or "Voice command"},
             {"role":"assistant","text":response}])[-60:]
         ss["voice_reply_token"]=uid()
-        queue(updated)
+        if candidate is not None and not ss.get("proposal"):
+            candidate["messages"]=updated["messages"]
+            candidate["conversation_day"]=updated["conversation_day"]
+            queue(candidate)
+        else:
+            queue(updated)
         st.rerun()
     except Exception as exc:
         ss["assistant_error"]=gemini.friendly_error(exc)
@@ -203,7 +224,7 @@ if page=="Dashboard":
 if ss.get("proposal"):
     proposal=ss["proposal"]
     candidate=proposal["candidate"]
-    st.subheader("Review change")
+    st.subheader("Confirm expense removal")
     st.write("Operation · "+proposal["kind"].replace("_"," ").title())
     for section in ("expenses","budgets","columns","categories","rules","views","preferences"):
         if s[section]!=candidate[section]:
@@ -219,9 +240,11 @@ if ss.get("proposal"):
     if proposal["kind"] in ("clear_data","import","remove_column","delete_expense","merge_expenses","merge_categories"):
         st.warning("This change may remove or replace existing data. Review carefully.")
     confirm,cancel=st.columns(2)
-    if confirm.button("Confirm change",type="primary"):
+    if confirm.button("Confirm deletion",type="primary"):
         # Keep the latest daily conversation when the proposal was prepared before its message was saved.
         candidate["messages"]=s["messages"];candidate["conversation_day"]=s["conversation_day"]
+        if candidate["messages"] and candidate["messages"][-1]["text"]=="Please confirm the expense deletion.":
+            candidate["messages"][-1]["text"]="Expense removal confirmed."
         if proposal["kind"]=="clear_data":
             candidate["history"]=[]
             candidate["messages"]=[]
@@ -229,14 +252,14 @@ if ss.get("proposal"):
         queue(candidate)
         if ss.get("temporary"): ss["notice"]="Updated in this temporary session."
         st.rerun()
-    if cancel.button("Cancel change"):
+    if cancel.button("Cancel deletion"):
         ss.pop("proposal",None)
         st.rerun()
     st.stop()
 
 if page=="Dashboard":
     home.home_expenses(s,ss["day"],propose)
-    with st.expander("Spending insights"):
+    with st.expander("Spending insights", expanded=True):
         ui.dashboard(s,ss["day"],propose)
 elif page=="AI Assistant":
     assistant(s,ss["day"],ss.get("user_key") or server_key,

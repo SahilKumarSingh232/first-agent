@@ -42,8 +42,8 @@ def rows_frame(s, rows, columns=None):
                 value = date.fromisoformat(row[key]).strftime({"YYYY-MM-DD":"%Y-%m-%d","DD/MM/YYYY":"%d/%m/%Y","MM/DD/YYYY":"%m/%d/%Y"}[fmt])
             elif key in CORE: value = row.get(key)
             elif col.get("calculation"):
-                result = calculate(col, row)
-                value = "" if result is None else str(result)
+                calculated = calculate(col, row)
+                value = "" if calculated is None else str(calculated)
             else: value = row["custom_fields"].get(key, col["default"])
             entry[col["label"]] = value
         result.append(entry)
@@ -78,26 +78,18 @@ def dashboard(s, day, propose):
         frame = pd.DataFrame([{"Date": r["date"], "Category": categories(s)[r["category_id"]],
                                "Amount": r["amount_minor"]} for r in monthly])
         frame["Amount"] = frame["Amount"]/100
-        left, right = st.columns(2)
-        fig = px.bar(frame.groupby("Category", as_index=False)["Amount"].sum(), x="Amount", y="Category",
-                     orientation="h", color_discrete_sequence=["#315fc4"])
-        fig.update_layout(margin=dict(l=5,r=5,t=10,b=5), height=310)
-        left.plotly_chart(fig, width='stretch')
+        fig = px.pie(frame.groupby("Category", as_index=False)["Amount"].sum(),
+                     names="Category", values="Amount", hole=0.35)
+        fig.update_layout(margin=dict(l=5,r=5,t=10,b=5), height=340)
+        st.plotly_chart(fig, width="stretch")
+        st.subheader("Daily spending")
         fig = px.line(frame.groupby("Date", as_index=False)["Amount"].sum(), x="Date", y="Amount", markers=True,
                       color_discrete_sequence=["#087e76"])
         fig.update_layout(margin=dict(l=5,r=5,t=10,b=5), height=310)
-        right.plotly_chart(fig, width='stretch')
+        st.plotly_chart(fig, width="stretch")
         largest = max(monthly, key=lambda r:r["amount_minor"])
         st.caption(f'Largest this month · {largest["description"]} · {formatted(s, largest["amount_minor"], currency)}')
     else: st.info("Your monthly charts will appear after your first expense.")
-    st.subheader("Recent expenses")
-    recent = sorted(s["expenses"], key=lambda r:(r["date"], r["created_at"]), reverse=True)[:5]
-    if recent:
-        for row in recent:
-            with st.container(border=True):
-                st.markdown("**"+row["description"]+"**")
-                st.caption(row["date"]+" · "+categories(s)[row["category_id"]]+" · "+formatted(s,row["amount_minor"],row["currency"]))
-    else: st.caption("No expenses yet. Add one in Expense Table or AI Assistant.")
 
 
 def expense_form(s, day, propose, row=None):
@@ -131,7 +123,7 @@ def expense_form(s, day, propose, row=None):
                                      index=([""]+c["options"]).index(value) if value in c["options"] else 0)
             else: value = st.text_input(label, value="" if value is None else str(value))
             custom[c["id"]] = value
-        submit = st.form_submit_button("Review changes" if row else "Review expense", type="primary")
+        submit = st.form_submit_button("Save changes" if row else "Save expense", type="primary")
     if submit:
         data = dict(description=desc, amount=amount, currency=currency, category_id=cat, date=when.isoformat(),
                     payment_method=payment, notes=notes, custom_fields=custom)
@@ -195,14 +187,14 @@ def table(s, day, propose):
         if lookup:
             key = st.selectbox("Expense",list(lookup),format_func=lambda k:f'{lookup[k]["date"]} · {lookup[k]["description"]} · {display_money(lookup[k]["amount_minor"],lookup[k]["currency"])}')
             expense_form(s,day,propose,lookup[key])
-            if st.button("Review duplicate"): propose("duplicate_expense",{"id":key})
+            if st.button("Duplicate expense"): propose("duplicate_expense",{"id":key})
             parts = st.number_input("People sharing the bill",min_value=2,max_value=1000,value=2)
-            if st.button("Review split"): propose("split_expense",{"id":key,"parts":int(parts)})
+            if st.button("Split expense"): propose("split_expense",{"id":key,"parts":int(parts)})
             ids = st.multiselect("Select expenses for bulk actions",list(lookup),format_func=lambda k:lookup[k]["description"]+" · "+lookup[k]["date"])
-            if st.button("Review deletion", disabled=not ids): propose("delete_expense",{"ids":ids})
-            if st.button("Review merge", disabled=len(ids)<2): propose("merge_expenses",{"ids":ids})
+            if st.button("Delete selected expenses", disabled=not ids): propose("delete_expense",{"ids":ids})
+            if st.button("Merge expenses", disabled=len(ids)<2): propose("merge_expenses",{"ids":ids})
             bulk_cat = category_select(s,"Bulk category",key="bulkcat")
-            if st.button("Review category update",disabled=not ids): propose("update_expense",{"ids":ids,"changes":{"category_id":bulk_cat}})
+            if st.button("Apply category",disabled=not ids): propose("update_expense",{"ids":ids,"changes":{"category_id":bulk_cat}})
         else: st.caption("Add an expense first.")
     with st.expander("Columns and layout"):
         for c in s["columns"]:
@@ -214,15 +206,15 @@ def table(s, day, propose):
                     changes["type"] = st.selectbox("Type",["text","number","money","date","boolean","dropdown"],index=["text","number","money","date","boolean","dropdown"].index(c["type"]))
                     changes["options"] = [v.strip() for v in st.text_input("Dropdown options, comma separated",value=", ".join(c["options"])).split(",") if v.strip()]
                     changes["default"] = st.text_input("Default value",value="" if c["default"] is None else str(c["default"])) or None
-                submit = st.form_submit_button("Review "+c["label"])
+                submit = st.form_submit_button("Save "+c["label"])
             if submit: propose("column_settings",{"id":c["id"],"changes":changes})
-            if c["id"] not in CORE and st.button("Review removal of "+c["label"],key="remove_"+c["id"]):
+            if c["id"] not in CORE and st.button("Remove "+c["label"],key="remove_"+c["id"]):
                 propose("remove_column",{"id":c["id"]})
         with st.form("new_column"):
             name = st.text_input("New column label")
             kind = st.selectbox("Column type",["text","number","money","date","boolean","dropdown"])
             options = st.text_input("Dropdown options, comma separated")
-            add = st.form_submit_button("Review new column")
+            add = st.form_submit_button("Add column")
         if add: propose("add_column",{"label":name,"type":kind,"options":[v.strip() for v in options.split(",") if v.strip()]})
         st.caption("Calculated columns use a numeric field and a constant.")
         with st.form("calculated"):
@@ -230,7 +222,7 @@ def table(s, day, propose):
             field = st.selectbox("Numeric field", ["amount_minor"]+[c["id"] for c in s["columns"] if c["id"] not in CORE and c["type"] in ("number","money")])
             op = st.selectbox("Operation",["add","subtract","multiply","divide"])
             constant = st.text_input("Constant",value="1")
-            add_calc = st.form_submit_button("Review calculation")
+            add_calc = st.form_submit_button("Add calculation")
         if add_calc:
             try:
                 if not Decimal(constant).is_finite() or (op=="divide" and Decimal(constant)==0): raise ValueError
@@ -238,15 +230,15 @@ def table(s, day, propose):
             except Exception: st.error("Enter a valid constant, and a nonzero divisor.")
         order = st.multiselect("Column order (select all in desired order)", [c["id"] for c in s["columns"]],
                                default=[c["id"] for c in s["columns"]])
-        if st.button("Review order"): propose("reorder_columns",{"ids":order})
-        if st.button("Review reset layout"): propose("reset_layout",{})
+        if st.button("Apply order"): propose("reorder_columns",{"ids":order})
+        if st.button("Reset layout"): propose("reset_layout",{})
     with st.expander("Save this view"):
         name = st.text_input("View name")
-        if st.button("Review save view"): propose("save_view",{"name":name,"columns":selected_cols,"filters":filters,"sort":sort,"descending":desc,"group":group})
+        if st.button("Save view"): propose("save_view",{"name":name,"columns":selected_cols,"filters":filters,"sort":sort,"descending":desc,"group":group})
         if choice:
-            if st.button("Review set default"): propose("preferences",{"default_view":choice})
-            if st.button("Review update view"): propose("save_view",{**view,"name":name or view["name"],"columns":selected_cols,"filters":filters,"sort":sort,"descending":desc,"group":group})
-            if st.button("Review delete view"): propose("delete_view",{"id":choice})
+            if st.button("Set default"): propose("preferences",{"default_view":choice})
+            if st.button("Update view"): propose("save_view",{**view,"name":name or view["name"],"columns":selected_cols,"filters":filters,"sort":sort,"descending":desc,"group":group})
+            if st.button("Delete view"): propose("delete_view",{"id":choice})
 
 
 def budgets(s, day, propose):
@@ -261,13 +253,13 @@ def budgets(s, day, propose):
             st.progress(min(1.0,float(status["percent"]/100)))
             st.caption("Remaining "+formatted(s,status["remaining"],b["currency"]))
             if status["warning"]: st.warning("Budget warning threshold reached.")
-            if st.button("Review removal",key=b["id"]): propose("delete_budget",{"id":b["id"]})
+            if st.button("Remove budget",key=b["id"]): propose("delete_budget",{"id":b["id"]})
     with st.form("budget"):
         cat = category_select(s,"Budget scope",optional=True)
         cur = st.selectbox("Currency",CURRENCIES,index=CURRENCIES.index(s["preferences"]["currency"]))
         amount = st.text_input("Monthly limit")
         threshold = st.slider("Warning at percent",1,100,80)
-        submit = st.form_submit_button("Review budget")
+        submit = st.form_submit_button("Save budget")
     if submit: propose("set_budget",{"category_id":cat,"currency":cur,"amount":amount,"threshold":threshold})
 
 

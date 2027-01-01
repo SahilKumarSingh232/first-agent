@@ -231,3 +231,17 @@ def test_gemini_json_schema_serializes_with_sdk():
         assert Intent.model_validate_json(response.text).tool == "clarify"
     finally:
         client.close()
+
+
+def test_table_edits_save_without_deletion_confirmation(state):
+    from tracker.services import needs_confirmation
+    key = state["expenses"][0]["id"]
+    edited = mutate(state, "edit_expense_rows", {"rows":[
+        {"id":key,"changes":{"description":"Dinner","amount":"300"}}]})
+    assert edited["expenses"][0]["amount_minor"] == 30000
+    assert not needs_confirmation(state, edited)
+    added = mutate(edited, "add_expense", expense())
+    assert not needs_confirmation(edited, added)
+    deleted = mutate(edited, "delete_expense", {"ids":[key]})
+    assert needs_confirmation(edited, deleted)
+    assert mutate(edited, "undo", {})["expenses"] == state["expenses"]

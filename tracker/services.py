@@ -14,6 +14,11 @@ def find(items, key):
     raise ValueError("The selected item no longer exists.")
 
 
+def needs_confirmation(before, after):
+    """Confirm changes that remove expense records."""
+    return bool({r["id"] for r in before["expenses"]} - {r["id"] for r in after["expenses"]})
+
+
 def roll_day(state, local_day):
     date.fromisoformat(local_day)
     if state["conversation_day"] != local_day:
@@ -85,7 +90,11 @@ def mutate(state, kind, data):
         return State.model_validate(s).model_dump(mode="json")
     snapshot = {k: deepcopy(s[k]) for k in
                 ("expenses", "categories", "columns", "budgets", "rules", "views", "preferences")}
-    if kind == "add_expense":
+    if kind == "edit_expense_rows":
+        for edit in data["rows"]:
+            s = mutate(s, "update_expense", {"ids":[edit["id"]], "changes":edit["changes"]})
+        s["history"] = deepcopy(state["history"])
+    elif kind == "add_expense":
         rows = data if isinstance(data, list) else [data]
         for row in rows:
             row = dict(row)
