@@ -13,11 +13,11 @@ def assistant(s, day, key, model, submit):
     from .home import voice_turn
     st.title("AI Assistant")
     st.caption("Type a command or record audio. Commands and recordings are sent to Gemini when you submit.")
-    if not key: st.info("Add a Gemini API key in Settings to use the assistant. Manual entry remains available.")
+    if not key: st.info("Basic spending questions work locally. Add a Gemini API key in Settings for voice and complex commands.")
     for m in s["messages"][-30:]:
         with st.chat_message(m["role"]): st.write(m["text"])
     voice_turn(bool(key),submit,state=s)
-    command = st.chat_input("Ask about spending or add an expense", disabled=not key)
+    command = st.chat_input("Ask about spending or add an expense")
     if command: submit(text=command)
 
 
@@ -122,50 +122,3 @@ def settings(s, day, timezone, propose, key, model):
         if st.button("Clear today's conversation"):
             s2={**s,"messages":[]}
             st.session_state["conversation_clear_requested"]=s2
-
-
-def answer_query(s, query, day):
-    rows=filtered_rows(s,query,query.get("sort","date"))
-    totals={}
-    for r in rows: totals[r["currency"]]=totals.get(r["currency"],0)+r["amount_minor"]
-    period=(query.get("start") or "All dates")+" to "+(query.get("end") or "present")
-    lines=[period, f"{len(rows)} matching expenses."]
-    lines.extend(display_money(v,k) for k,v in sorted(totals.items()))
-    metric=query.get("metric","total")
-    if metric=="largest":
-        for currency in sorted(totals):
-            row=max((r for r in rows if r["currency"]==currency),key=lambda r:r["amount_minor"])
-            lines.append("Largest · "+row["description"]+" · "+display_money(row["amount_minor"],currency))
-    if metric=="category":
-        for currency in sorted(totals):
-            groups={}
-            for row in rows:
-                if row["currency"]==currency:
-                    cat=row["category_id"]
-                    groups[cat]=groups.get(cat,0)+row["amount_minor"]
-            winner=max(groups,key=groups.get)
-            lines.append("Largest category · "+categories(s)[winner]+" · "+display_money(groups[winner],currency))
-    if metric=="average" and query.get("start") and query.get("end"):
-        from datetime import date
-        from decimal import Decimal
-        days=(date.fromisoformat(query["end"])-date.fromisoformat(query["start"])).days+1
-        if days>0:
-            lines.extend(f"Daily average · {k} {Decimal(v)/100/days:.2f}" for k,v in sorted(totals.items()))
-    if metric=="compare":
-        from datetime import date, timedelta
-        current=date.fromisoformat(day).replace(day=1)
-        previous=(current-timedelta(days=1)).replace(day=1)
-        monthly={}
-        for row in s["expenses"]:
-            if query.get("currency") and row["currency"]!=query["currency"]: continue
-            if query.get("category_id") and row["category_id"]!=query["category_id"]: continue
-            key=(row["date"][:7],row["currency"])
-            monthly[key]=monthly.get(key,0)+row["amount_minor"]
-        for (month,currency),amount in sorted(monthly.items()):
-            if month in (current.isoformat()[:7],previous.isoformat()[:7]):
-                lines.append(month+" · "+display_money(amount,currency))
-    if not query.get("summary"):
-        from .services import sequence_ids
-        numbers=sequence_ids(s)
-        lines.extend(f'#{numbers[r["id"]]} · {r["date"]} · {r["description"]} · {display_money(r["amount_minor"],r["currency"])}' for r in rows[:20])
-    return "\n\n".join(lines)

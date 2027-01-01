@@ -21,7 +21,7 @@ def needs_confirmation(before, after):
 
 def sequence_ids(state):
     """Display numbers are contiguous; internal IDs remain stable across edits."""
-    ordered = sorted(state["expenses"], key=lambda r: (r["created_at"], r["id"]))
+    ordered = sorted(state["expenses"], key=lambda r: r["created_at"])
     return {row["id"]: index for index, row in enumerate(ordered, start=1)}
 
 

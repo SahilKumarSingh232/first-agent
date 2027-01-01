@@ -34,6 +34,18 @@ def voice_turn(enabled, submit, reviewing=False, state=None, controls=True):
 def home_voice(state, key, submit, reviewing=False):
     st.title("Expense assistant")
     st.caption("Tap the microphone, speak, then pause for one second to send your command.")
+    with st.expander("What can I ask or change?"):
+        st.markdown(
+            "**Ask about the table**\n\n"
+            "- How much have I spent on coffee?\n"
+            "- Show Food expenses this month.\n"
+            "- What is my largest expense?\n"
+            "- Show expense ID 2.\n\n"
+            "**Change the table**\n\n"
+            "- Add 20 rupees for coffee.\n"
+            "- Change ID 2 to 50 rupees.\n"
+            "- Delete ID 2. Deletion asks for confirmation."
+        )
     voice_turn(bool(key) and not reviewing, submit, reviewing, state, controls=False)
     if state["messages"] and state["messages"][-1]["role"] == "assistant":
         reply = state["messages"][-1]["text"]

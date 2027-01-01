@@ -6,10 +6,11 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from tracker import gemini, ui, home
+from tracker.queries import local_query, answer_query
 from tracker.browser_store import device_store
 from tracker.models import CURRENCIES, State, fresh_state, uid
 from tracker.services import mutate, roll_day, budget_status, find, needs_confirmation
-from tracker.settings_ui import assistant, settings, answer_query
+from tracker.settings_ui import assistant, settings
 
 load_dotenv()
 st.set_page_config(page_title="Spend Studio", page_icon="◈", layout="wide", initial_sidebar_state="collapsed")
@@ -167,15 +168,21 @@ def submit(text=None,audio=None,mime=None):
 if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
     request=ss.pop("deferred")
     key=ss.get("user_key") or server_key
-    if not key:
-        ss["assistant_error"]="Add a Gemini API key in Settings → AI before sending a command."
-        st.rerun()
     try:
-        if not key: raise ValueError("Configure a Gemini key in Settings.")
-        with st.spinner("Understanding your command…"):
-            intent=gemini.interpret(key,ss.get("model") or server_model,
-                                    s,ss["day"],**request)
-            operation,data=gemini.prepare(intent,s)
+        direct=local_query(request.get("text"),s,ss["day"])
+        if not key and direct is None:
+            ss["assistant_error"]="Add a Gemini API key in Settings → AI for this command."
+            st.rerun()
+        transcript=request.get("text") or ""
+        if direct is not None:
+            operation,data="query",direct
+        else:
+            with st.spinner("Understanding your command…"):
+                intent=gemini.interpret(key,ss.get("model") or server_model,
+                                        s,ss["day"],**request)
+                transcript=request.get("text") or intent.transcript or ""
+                direct=local_query(transcript,s,ss["day"])
+                operation,data=("query",direct) if direct is not None else gemini.prepare(intent,s)
         response="Change applied."
         candidate=None
         if operation=="message": response=data
@@ -203,7 +210,7 @@ if ss.get("deferred") and ss.get("clock_ready")==ss.get("clock_token"):
                 response="Expense changes saved."
         updated=deepcopy(s)
         updated["messages"]=(updated["messages"]+[
-            {"role":"user","text":request["text"] or intent.transcript or "Voice command"},
+            {"role":"user","text":transcript or "Voice command"},
             {"role":"assistant","text":response}])[-60:]
         ss["voice_reply_token"]=uid()
         if candidate is not None and not ss.get("proposal"):
