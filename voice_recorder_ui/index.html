@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+* { box-sizing: border-box }
+body { margin: 0; font-family: system-ui, sans-serif; color: #102449; background: transparent }
+.recorder { display: flex; flex-direction: column; align-items: center; padding: 12px 10px 8px; text-align: center }
+button { font: inherit; cursor: pointer }
+#mic { width: 112px; height: 112px; border: 0; border-radius: 50%; display: grid; place-items: center;
+  color: white; background: #1e40af; box-shadow: 0 0 0 9px #e5edff, 0 7px 18px #17376d33; margin: 12px 0 20px }
+#mic:hover { background: #17368e }
+#mic:focus-visible, #cancel:focus-visible { outline: 3px solid #0f766e; outline-offset: 5px }
+#mic.listening { background: #b91c1c; box-shadow: 0 0 0 9px #fee2e2, 0 7px 18px #b91c1c33 }
+#status { font-weight: 650; font-size: 17px; margin: 0 0 4px }
+#hint { font-size: 14px; color: #52677f; margin: 0; max-width: 440px }
+#cancel { margin-top: 9px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #334155; padding: 5px 14px }
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+<div class="recorder">
+<button id="mic" aria-label="Start voice recording" title="Start recording">
+<svg width="43" height="43" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<rect x="9" y="2" width="6" height="13" rx="3"></rect><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"></path>
+</svg>
+</button>
+<p id="status" role="status" aria-live="polite">Tap to record</p>
+<p id="hint">Stops after 1 second of silence. Audio is sent to NVIDIA to record, answer or request deletion.</p>
+<button id="cancel" hidden>Cancel recording</button>
+</div>
+<script>
+const mic = document.getElementById('mic');
+const cancel = document.getElementById('cancel');
+const status = document.getElementById('status');
+const hint = document.getElementById('hint');
+let context, stream, processor, source, mute, chunks = [], active = false, starting = false;
+let speech = false, lastSpeech = 0, started = 0;
+const defaultHint = 'Stops after 1 second of silence. Audio is sent to NVIDIA to record, answer or request deletion.';
+function send(type, data = {}) {
+  window.parent.postMessage({isStreamlitMessage: true, type, ...data}, '*');
+}
+function height() { send('streamlit:setFrameHeight', {height: document.body.scrollHeight}); }
+function setStatus(title, detail) { status.textContent = title; hint.textContent = detail; height(); }
+function cleanup() {
+  active = false;
+  if (processor) { processor.onaudioprocess = null; processor.disconnect(); }
+  if (source) source.disconnect();
+  if (mute) mute.disconnect();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (context && context.state !== 'closed') context.close().catch(() => {});
+  processor = source = mute = stream = context = null;
+  mic.classList.remove('listening');
+  mic.setAttribute('aria-label', 'Start voice recording');
+  cancel.hidden = true;
+}
+function wavBlob(parts, rate) {
+  const inputLength = parts.reduce((n, p) => n + p.length, 0);
+  const input = new Float32Array(inputLength);
+  let position = 0;
+  for (const part of parts) { input.set(part, position); position += part.length; }
+  const targetRate = 16000;
+  const length = Math.floor(inputLength * targetRate / rate);
+  const buffer = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(buffer);
+  const str = (offset, value) => { for (let i = 0; i < value.length; i++) view.setUint8(offset+i, value.charCodeAt(i)); };
+  str(0, 'RIFF'); view.setUint32(4, 36 + length*2, true); str(8, 'WAVE');
+  str(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate*2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, length*2, true);
+  let offset = 44;
+  for (let i = 0; i < length; i++) {
+    const from = Math.floor(i * rate / targetRate);
+    const to = Math.max(from + 1, Math.floor((i + 1) * rate / targetRate));
+    let sample = 0;
+    for (let j = from; j < to && j < input.length; j++) sample += input[j];
+    const s = Math.max(-1, Math.min(1, sample / (to - from)));
+    view.setInt16(offset, s < 0 ? s*32768 : s*32767, true); offset += 2;
+  }
+  return new Blob([buffer], {type: 'audio/wav'});
+}
+async function finish(save) {
+  if (!active) return;
+  const parts = chunks, rate = context.sampleRate, hasSpeech = speech;
+  cleanup(); chunks = [];
+  if (!save || !hasSpeech) { setStatus('Tap to record', defaultHint); return; }
+  setStatus('Sending recording…', 'Please wait for the expense result below.');
+  const blob = wavBlob(parts, rate);
+  const reader = new FileReader();
+  reader.onload = () => {
+    const id = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random());
+    send('streamlit:setComponentValue', {dataType: 'json', value: {id, mime: 'audio/wav', audio: reader.result.split(',')[1]}});
+    setStatus('Tap to record again', defaultHint);
+  };
+  reader.onerror = () => setStatus('Recording failed', 'Please try again.');
+  reader.readAsDataURL(blob);
+}
+mic.addEventListener('click', async () => {
+  if (active) { finish(true); return; }
+  if (starting) return;
+  starting = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone unavailable');
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+    context = new AudioContext();
+    await context.resume();
+    source = context.createMediaStreamSource(stream);
+    processor = context.createScriptProcessor(4096, 1, 1);
+    mute = context.createGain(); mute.gain.value = 0;
+    chunks = []; speech = false; started = lastSpeech = performance.now(); active = true;
+    processor.onaudioprocess = event => {
+      if (!active) return;
+      const input = event.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(input));
+      let energy = 0;
+      for (const sample of input) energy += sample * sample;
+      const rms = Math.sqrt(energy / input.length);
+      const now = performance.now();
+      if (rms > 0.012) { speech = true; lastSpeech = now; }
+      if (speech && now - lastSpeech >= 1000) finish(true);
+      else if (!speech && now - started >= 12000) { finish(false); setStatus('No speech detected', 'Tap the microphone to try again.'); }
+      else if (now - started >= 60000) {
+        finish(false);
+        setStatus('Recording too long', 'Please record one short expense at a time.');
+      }
+    };
+    source.connect(processor); processor.connect(mute); mute.connect(context.destination);
+    mic.classList.add('listening'); mic.setAttribute('aria-label', 'Stop and submit recording');
+    cancel.hidden = false;
+    setStatus('Listening…', 'Say an expense or ask a question. Tap again to stop early, or pause for 1 second.');
+  } catch (error) {
+    cleanup(); setStatus('Microphone unavailable', 'Allow microphone access in your browser and try again.');
+  } finally { starting = false; }
+});
+cancel.addEventListener('click', () => finish(false));
+window.addEventListener('pagehide', cleanup);
+window.addEventListener('message', event => {
+  if (event.data?.type === 'streamlit:render') height();
+});
+send('streamlit:componentReady', {apiVersion: 1});
+height();
+</script>
+</body>
+</html>
+

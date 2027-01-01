@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font:14px system-ui,sans-serif;margin:0;color:inherit}
+button{font:inherit;min-height:44px;padding:8px 16px;border:1px solid #8293ad;border-radius:10px;background:#eef4ff;color:#17376d;cursor:pointer}
+button:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+#status{margin:5px 0} #files{display:flex;gap:8px;flex-wrap:wrap}
+</style></head>
+<body><div id="status" role="status" aria-live="polite"></div><div id="files" hidden></div>
+<script>
+const send=(type,data={})=>window.parent.postMessage({isStreamlitMessage:true,type,...data},"*");
+const height=()=>send("streamlit:setFrameHeight",{height:document.body.scrollHeight+4});
+const eventId=()=>globalThis.crypto?.randomUUID?.() || Date.now()+"-"+Math.random();
+const emit=(type,data={})=>send("streamlit:setComponentValue",{value:{type,event_id:eventId(),...data},dataType:"json"});
+const clock=()=>({day:[new Date().getFullYear(),String(new Date().getMonth()+1).padStart(2,"0"),String(new Date().getDate()).padStart(2,"0")].join("-"),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+let lastDay=clock().day, dbPromise, activeOp=null, lastResult=null, args={};
+function database(){
+  if(!dbPromise) dbPromise=new Promise((resolve,reject)=>{
+    const req=indexedDB.open("spend-studio-device",1);
+    req.onupgradeneeded=()=>req.result.createObjectStore("snapshots");
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+    req.onblocked=()=>reject(new Error("Storage is blocked by another tab."));
+  }).catch(e=>{dbPromise=null;throw e});
+  return dbPromise;
+}
+async function read(){
+  const db=await database();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("snapshots","readonly"), req=tx.objectStore("snapshots").get("current");
+    tx.oncomplete=()=>resolve(req.result||null); tx.onerror=()=>reject(tx.error); tx.onabort=()=>reject(tx.error);
+  });
+}
+async function write(command){
+  const db=await database();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("snapshots","readwrite"), store=tx.objectStore("snapshots"), req=store.get("current");
+    let result, conflict=false;
+    req.onsuccess=()=>{
+      const old=req.result, rev=old?.revision||0;
+      if(old?.operation===command.id){result=old;return}
+      if(rev!==command.revision){conflict=true;tx.abort();return}
+      result={state:command.state,revision:rev+1,operation:command.id,saved_at:new Date().toISOString()};
+      store.put(result,"current");
+    };
+    tx.oncomplete=()=>resolve(result);
+    tx.onerror=()=>reject(tx.error || new Error("Storage write failed."));
+    tx.onabort=()=>reject(new Error(conflict?"Another tab changed your data. Reload the stored version before retrying.":"Storage write failed."));
+  });
+}
+const status=t=>{document.getElementById("status").textContent=t;height()};
+async function load(){
+  try{const record=await read(); status(record?"Device storage loaded":"Device storage ready"); emit("loaded",{record,...clock()})}
+  catch(e){status("Browser storage unavailable. Check browser storage settings.");emit("storage_error",{message:e.message,...clock()})}
+}
+function fileControls(){
+  const box=document.getElementById("files"); box.replaceChildren();
+  box.style.display=args.settings?"flex":"none";
+  if(args.settings && typeof window.showSaveFilePicker==="function"){
+    const b=document.createElement("button");b.textContent="Save JSON to file";box.append(b);
+    b.onclick=async()=>{
+      if(!args.state || !confirm("Save the current backup to the file you choose?"))return;
+      try{
+        const handle=await window.showSaveFilePicker({suggestedName:"spend-studio-backup.json",types:[{description:"JSON backup",accept:{"application/json":[".json"]}}]});
+        const stream=await handle.createWritable();await stream.write(JSON.stringify(args.state,null,2));await stream.close();
+        emit("file_saved",{name:handle.name,revision:args.revision,...clock()});status("File saved: "+handle.name);
+      }catch(e){status("File was not saved.");emit("file_error",{message:"File save was cancelled or failed.",...clock()})}
+    };
+  }
+  height();
+}
+let initialized=false, loadedToken="", clockToken="";
+window.addEventListener("message",async event=>{
+  if(event.source!==window.parent || event.data.type!=="streamlit:render")return;
+  args=event.data.args||{};fileControls();
+  if(!initialized || loadedToken!==(args.reload_token||"")){
+    initialized=true;loadedToken=args.reload_token||"";await load()
+  }
+  if(args.clock_token && args.clock_token!==clockToken){
+    clockToken=args.clock_token;emit("clock",{token:clockToken,...clock()});
+  }
+  const command=args.command;
+  if(command && activeOp!==command.id && lastResult?.id!==command.id){
+    activeOp=command.id;status("Saving on this device…");
+    try{
+      const record=await write(command);lastResult={id:command.id,ok:true};
+      status("Saved on this device");emit("saved",{operation:command.id,revision:record.revision,saved_at:record.saved_at,...clock()});
+    }catch(e){lastResult={id:command.id,ok:false};status("Save failed");emit("save_error",{operation:command.id,message:e?.message || "Storage write failed.",...clock()})}
+    finally{activeOp=null}
+  }
+});
+setInterval(()=>{const c=clock();if(c.day!==lastDay){lastDay=c.day;emit("clock",c)}},15000);
+window.addEventListener("online",load);
+send("streamlit:componentReady",{apiVersion:1});height();
+</script></body></html>

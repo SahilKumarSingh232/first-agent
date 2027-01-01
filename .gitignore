@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+*.db-*
+*.sqlite*
+
+spend-studio-backup*.json
+
+# Browser builds and generated project maps
+node_modules/
+graphify-out/
+*.backup.json
+unsaved-backup.json

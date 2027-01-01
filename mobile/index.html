@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#123b3a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<title>Spend Studio</title>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/icon-192.png" alt="" width="40" height="40"><div><strong>Spend Studio</strong><small>Personal finance</small></div></div>
+  <button id="install" class="quiet">Install app</button>
+</header>
+<main>
+  <section id="record-page">
+    <div class="record-card">
+      <span class="eyebrow">VOICE ASSISTANT</span>
+      <h1>Record an expense</h1>
+      <p class="intro">Tap the microphone to record or ask about your spending.</p>
+      <button id="mic" aria-label="Start recording">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
+      </button>
+      <strong id="mic-status" role="status" aria-live="polite">Tap to record</strong>
+      <p id="mic-hint">Stops after 1 second of silence. Audio is sent to NVIDIA.</p>
+      <button id="cancel-recording" class="quiet" hidden>Cancel recording</button>
+    </div>
+    <div id="result" aria-live="polite"></div>
+    <details class="command-entry">
+      <summary>Type a command instead</summary>
+      <form id="command-form"><label for="command-text">Expense or question</label>
+        <input id="command-text" required maxlength="1000" placeholder="How much did I spend on coffee?">
+        <button class="primary" type="submit">Send command</button>
+      </form>
+    </details>
+    <div class="section-title"><h2>Recent expenses</h2><button id="view-all" class="text-button">View all</button></div>
+    <div id="recent" class="list"></div>
+  </section>
+  <section id="expenses-page" hidden>
+    <div class="page-heading"><span class="eyebrow">YOUR ACTIVITY</span><h1>Expenses</h1><p>Review and manage your recorded spending.</p></div>
+    <div id="totals" class="totals"></div>
+    <div class="filters">
+      <label>Search<input id="search" type="search" placeholder="Coffee, lunch…"></label>
+      <label>Category<select id="category-filter"><option value="">All categories</option></select></label>
+    </div>
+    <div class="section-title"><h2>All expenses</h2><button id="delete-selected" class="danger-outline" disabled>Delete selected</button></div>
+    <div id="expense-list" class="list"></div>
+    <section class="backup-panel">
+      <h2>Phone backup</h2>
+      <p>Records are stored on this device. Export a backup before clearing browser data.</p>
+      <div class="actions">
+        <button id="export-backup" class="quiet">Export backup</button>
+        <button id="import-backup" class="quiet">Restore backup</button>
+        <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="backup-status" role="status"></p>
+    </section>
+  </section>
+  <p id="network-note" role="status" hidden>You’re offline. Saved expenses are available. AI commands need a connection.</p>
+</main>
+<nav class="bottom" aria-label="Main navigation">
+  <button id="nav-record" class="active" aria-current="page"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>Record</button>
+  <button id="nav-expenses"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8"/></svg>Expenses</button>
+</nav>
+<dialog id="dialog"><div id="dialog-content"></div></dialog>
+<script src="/storage.js" defer></script>
+<script src="/commands.js" defer></script>
+<script src="/app.js" defer></script>
+</body>
+</html>
+
